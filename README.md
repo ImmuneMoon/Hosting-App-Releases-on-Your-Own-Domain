@@ -17,7 +17,7 @@ It covers why to move, setting up an R2 bucket behind your own subdomain, the ke
 ## ⚠️ Important Notes
 * **Never paste a key into a chat, email, or screenshot.** Type keys straight into your own terminal.
 * **Back up the update-signing key.** If it's lost, installs can't accept another update. They need a fresh installer.
-* **Once the repository goes private, installs that read GitHub Releases stop getting updates.** Ship the new update source in a release *before* you make the repository private (**Section 13**).
+* **Once the repository goes private, installs that read GitHub Releases stop getting updates.** Ship the new update source in a release *before* you make the repository private (**Section 14**).
 * **Items marked (unsure)** haven't been confirmed yet.
 
 ## 🚀 How to Use
@@ -47,11 +47,12 @@ Throughout, replace the parts in square brackets, such as `[your domain]`, and t
 9. [Do a Release](#9-do-a-release)
 10. [Test Without the Real Bucket](#10-test-without-the-real-bucket)
 11. [Roll Back a Bad Release](#11-roll-back-a-bad-release)
-12. [Lessons From Building It](#12-lessons-from-building-it)
-13. [Old Installs](#13-old-installs)
-14. [What It Costs](#14-what-it-costs)
-15. [Troubleshooting](#15-troubleshooting)
-16. [Sources](#16-sources)
+12. [Remove Old Releases](#12-remove-old-releases)
+13. [Lessons From Building It](#13-lessons-from-building-it)
+14. [Old Installs](#14-old-installs)
+15. [What It Costs](#15-what-it-costs)
+16. [Troubleshooting](#16-troubleshooting)
+17. [Sources](#17-sources)
 
 ---
 
@@ -429,7 +430,7 @@ export async function bucketRequest(bucket, method, key, options = {}) {
 ```
 
 ### 7.4 Publish in a safe order (Block 4)
-This is the part that took the most fixing (**Section 12**). In order:
+This is the part that took the most fixing (**Section 13**). In order:
 
 1. **Look before writing.** Every key of the version is read first. One that's already there must be this very file, or the whole upload stops.
 2. **`latest.json` only moves forward,** and only from a list your key signs.
@@ -704,7 +705,7 @@ main().catch((error) => refuse(error.message));
 **What the real build does inside `buildFiles`,** for an Electron app on Windows and Linux:
 - **A clean stage copy.** It copies only what an install needs, by name, into `dist/[version]/stage`, and strips the comments from the app's code while keeping every line, so error reports still point at the right line.
 - **A zip** of the stage, for quick updates.
-- **The Windows installer,** compiled with Inno Setup from the stage copy, never from the working folder (**Section 12**).
+- **The Windows installer,** compiled with Inno Setup from the stage copy, never from the working folder (**Section 13**).
 - **A Linux AppImage,** built entirely in Docker so the Windows PC only needs Node and Docker. It's then started in a second container, as a normal user with a virtual display, and asked for the app's version. A file that doesn't start is never signed.
 
 ```powershell
@@ -817,7 +818,7 @@ finally {
 **Start to finish:**
 1. The code is ready and pushed, and the release notes are written.
 2. Plug in the drive, and run the wrapper.
-3. Check the files in the bucket with the website's own checking code. **Check that the bucket holds the build you tested.** From an empty bucket, `--publish` builds again (**Section 12**), so the uploaded bytes can differ from the build you tested. Compare the list's publish time with the release commit's time, and the file sizes with the ones you tested.
+3. Check the files in the bucket with the website's own checking code. **Check that the bucket holds the build you tested.** From an empty bucket, `--publish` builds again (**Section 13**), so the uploaded bytes can differ from the build you tested. Compare the list's publish time with the release commit's time, and the file sizes with the ones you tested.
 4. Deploy the website, so it serves the new version.
 
 **If someone else runs the upload, name the exact build** in the steps you hand over, for example by the installer's size and the zip's SHA-256. Once, a build was replaced after the steps had gone out, and the replaced one was published by mistake.
@@ -847,7 +848,46 @@ Installs that already took the bad version keep it until a newer release ships.
 
 ---
 
-## 12. Lessons From Building It
+## 12. Remove Old Releases
+
+Every release adds a few hundred megabytes to the bucket (**Section 15**). Once older versions aren't needed, you can take them off the download host. Keep the live version, `latest.json`, and anything your website still offers.
+
+**Archive first, then delete.** The setup this guide follows uses a prune script, run with the release keys from the removable drive (**Section 5**). In order, it:
+1. checks the drive, the app's code, and the keys;
+2. does a **dry run**: it lists each old version it would remove, such as `remove 1.2.0: 8 files, ~266 MB`, and marks the live version and `latest.json` as `keep`;
+3. waits for you to type `yes`;
+4. downloads each old version to a local archive folder, checks every file, and only then deletes it from the bucket.
+
+- **Went well:** it ends with a line such as `Done: 8 of 8 older versions archived and deleted`.
+- **The archive is now the only copy** of those versions. Back it up somewhere other than this PC. Eight versions came to about 2.1 GB.
+- **The window:** keep it open until the script finishes; closing it partway leaves some versions archived but not yet deleted. Running it again picks up where it stopped.
+
+### 12.1 Clear the cached copies
+
+**Deleting files from R2 doesn't remove Cloudflare's cached copies.** Version files are served as cacheable for a year (**Section 7.4**). So any file someone downloaded before stays downloadable from Cloudflare's cache, while files nobody fetched answer **404**.
+
+Purge just the old versions' folders:
+1. In the Cloudflare dashboard, open your domain, then **Caching**, then **Configuration**.
+2. Choose **Purge Cache**, then **Custom Purge**, then **Prefix**.
+3. Enter one line for each old version's folder: the download host and path, with no `https://`, for example `downloads.example.com/my-app/1.2.0/`.
+4. Purge.
+
+**Purge Everything** works too, but it clears your whole site's cache, not just the old releases.
+
+**Then spot-check one file from each old version,** in PowerShell:
+
+```powershell
+curl.exe -sI "https://downloads.example.com/my-app/1.2.0/my-app-1.2.0.zip"
+```
+
+- **Went well:** the first line is `HTTP/1.1 404 Not Found` (or `HTTP/2 404`), within seconds of the purge.
+- **Still `200` or `206`, with `cf-cache-status: HIT`:** that copy is still cached. Check the prefix covers that file's folder exactly, and purge again.
+- **Check the live version too:** one of its files should still answer `200`.
+- **The window** can be closed afterwards.
+
+---
+
+## 13. Lessons From Building It
 - **A late failure could force a new version number.** The first upload code could fail on the last file and leave a half-uploaded version. Files are never overwritten, and a rebuilt installer differs in its bytes, so the only way out was a new number. **Fix:** look at the bucket *before* building, and finish from the files already built.
 - **But from an empty bucket, `--publish` builds again.** There's no "upload the folder I already checked" option, and the rebuilt installer differed by one byte from the checked one. So the checks were run again on what landed in the bucket.
 - **Two runs at once could put an older `latest.json` back.** **Fix:** put it only if it's still what was read (`If-Match`), and only for a newer version.
@@ -870,7 +910,7 @@ Installs that already took the bad version keep it until a newer release ships.
 
 ---
 
-## 13. Old Installs
+## 14. Old Installs
 Installs of the old version still read GitHub Releases. Once the repository goes private, they stop getting updates.
 
 - **Ship the new update source first.** Release a version whose updater reads your website, publish it on GitHub too, and only later make the repository private.
@@ -878,7 +918,7 @@ Installs of the old version still read GitHub Releases. Once the repository goes
 
 ---
 
-## 14. What It Costs
+## 15. What It Costs
 - **R2 doesn't charge for downloads** (egress), for any storage class.
 - **The free tier** covers, each month: 10 GB-month of Standard storage, 1 million writes and lists (Class A), and 10 million reads (Class B).
 - **Past that,** Standard storage is $0.015 per GB-month, plus $4.50 per million Class A and $0.36 per million Class B operations. Check Cloudflare's pricing page for current figures.
@@ -887,7 +927,7 @@ One release here was about 280 MB: a Windows installer of about 126 MB, a Linux 
 
 ---
 
-## 15. Troubleshooting
+## 16. Troubleshooting
 
 | Problem | Likely cause | Fix |
 |---|---|---|
@@ -900,11 +940,11 @@ One release here was about 280 MB: a Windows installer of about 126 MB, a Linux 
 | "changed while this ran" | Another run moved `latest.json` meanwhile | Check what `latest.json` names, then run again |
 | The website doesn't pick up a release | The dispatch failed, or the workflow isn't on the default branch | Wait for the scheduled check, or run the workflow by hand |
 | Windows warns about an unknown publisher | The installer isn't code-signed | Expected until you have a code-signing certificate (**Section 6**) |
-| Old installs aren't offered the update | They still read GitHub Releases | Point them at the new installer (**Section 13**) |
+| Old installs aren't offered the update | They still read GitHub Releases | Point them at the new installer (**Section 14**) |
 
 ---
 
-## 16. Sources
+## 17. Sources
 
 **Cloudflare R2**
 - [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
