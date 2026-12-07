@@ -106,11 +106,11 @@ Cloudflare's docs say the domain must be a zone in the same Cloudflare account a
 A release needs two keys, plus the update-signing key in **Section 6**.
 
 **An R2 API token for the release script:**
-1. On the **R2 object storage** page, find **Manage API Tokens** at the bottom of the **Account Details** box. It had moved from where older instructions put it.
+1. In the dashboard's sidebar, go to **Storage & databases** > **R2 Object Storage** > **Overview**. Scroll to the **Account Details** box on the right, and choose **Manage API Tokens** at its bottom.
 2. Choose **Create Account API token**. An account token stays valid until it's revoked or expires. A user token stops working if that user leaves the account.
 3. Give it **Object Read & Write**, limited to your one bucket. **It needs read as well as write:** the script looks at what's in the bucket before it writes anything.
 4. Set an expiry, such as one year, and note the date.
-5. Cloudflare shows the **Access Key ID** (32 characters) and **Secret Access Key** (64 characters) once. Save them straight away (**Section 5**). The script also needs the bucket's S3 endpoint, `https://[account id].r2.cloudflarestorage.com`.
+5. Cloudflare shows the **Access Key ID** (32 characters) and **Secret Access Key** (64 characters) once. Save them straight away (**Section 5**). The script also needs the bucket's S3 endpoint, `https://[account id].r2.cloudflarestorage.com`. To get your account ID, click the person icon at the top right of the dashboard and choose **Copy account ID**. It's also in R2's **Account Details** box.
 
 **A GitHub token that wakes your website** (optional, but releases show up sooner):
 - A fine-grained personal access token on **the website's repository only**, with **Contents: read and write**. The script uses it to send a `repository_dispatch` event, which starts the website's release check.
@@ -723,6 +723,7 @@ Installed apps ask your website for updates, at an address such as `/api/updates
   - checks the signature and its rules: a newer version, not on a never-serve list, a `minShellVersion` the site supports, notes of a sane size, and files only on the allowed download hosts;
   - downloads **every** file and checks its size, SHA-256 and signature;
   - commits the version into the site's list of releases, keeping the list's exact bytes. The next deploy then serves it.
+- **A release that changes the app's core needs the site's support first.** Such a release needs a new installer, because a quick update can't replace the core. Its `minShellVersion` is then newer than before. The watcher refuses it until the website says it supports that version, and keeps serving the previous release meanwhile, so nothing breaks. So deploy the website's support for the new version first. The release goes through on the watcher's next check.
 - **The Download page** offers the installer straight from the download address, with its size and a link to the notes, and no GitHub links. A **What's new** page shows each release's notes from its signed list.
 
 A GitHub Actions workflow can start the watcher both ways. `repository_dispatch` only starts workflows whose file is on the default branch:
@@ -745,7 +746,7 @@ A short PowerShell wrapper makes each release the same. It:
 - shows the version, and waits for you to type it back;
 - loads the keys into its own process only, runs the release script, and clears them afterwards, even when the release fails.
 
-The real one also starts Docker Desktop if it isn't running.
+The real one also starts Docker Desktop if it isn't running, and waits up to 180 seconds for it.
 
 ```powershell
 # Publishes a release from a clean, pushed main branch, with the keys loaded
@@ -816,8 +817,10 @@ finally {
 **Start to finish:**
 1. The code is ready and pushed, and the release notes are written.
 2. Plug in the drive, and run the wrapper.
-3. Check the files in the bucket with the website's own checking code.
+3. Check the files in the bucket with the website's own checking code. **Check that the bucket holds the build you tested.** From an empty bucket, `--publish` builds again (**Section 12**), so the uploaded bytes can differ from the build you tested. Compare the list's publish time with the release commit's time, and the file sizes with the ones you tested.
 4. Deploy the website, so it serves the new version.
+
+**If someone else runs the upload, name the exact build** in the steps you hand over, for example by the installer's size and the zip's SHA-256. Once, a build was replaced after the steps had gone out, and the replaced one was published by mistake.
 
 **Running it again after it worked is safe.** In this setup, a second run printed that the version was "already on the site" and exited with an error, which read as a failure. The wrapper now checks the public `latest.json` first and says it's done already. Block 4 does the same.
 
@@ -853,6 +856,13 @@ Installs that already took the bad version keep it until a newer release ships.
 - **The site refused a release over a word.** The website scans every file of a release for terms it won't serve, and a word in a code comment tripped it. **Fix:** the app's own test holds every tracked file to the same list, and the website's matcher runs over the files before a build.
 - **The notes' version broke on a reworded heading.** **Fix:** read the version from a fixed place in the heading.
 - **Record the minimum shell version, don't type it.** It used to be a number someone had to remember to raise. Now the build records a hash of the core files and refuses to run while that record is stale.
+- **On Windows, an update couldn't delete the old version.** The update failed with "EPERM, Permission denied" on a read-only JSON file, and the error named the old version's folder. The updater runs in the desktop app's main process, on Electron 44.5.1.
+  - **The likely cause (unsure):** the updater copied a private folder into the new version, then removed the old copy with `fs.rmSync(..., { force: true })`, which stopped at the read-only file. Neither that exact call nor Electron's bundled Node version has been confirmed. Plain Node 24's `rmSync` does delete read-only files with `force`.
+  - **What fixed it:** clearing the read-only attribute, after which the update went through. Have the updater do the same before it deletes. To unblock an install by hand, clear the flags in PowerShell:
+    ```powershell
+    Get-ChildItem -LiteralPath '<old version folder>' -Recurse -File -Force |
+        ForEach-Object { $_.IsReadOnly = $false }
+    ```
 - **Small ones:**
   - Keep the notes the app shows and the notes the site shows in one file, copied byte for byte, and refuse to build when they differ.
   - Give every refusal one plain line, before anything is written.
