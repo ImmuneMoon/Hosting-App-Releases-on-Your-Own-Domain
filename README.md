@@ -16,7 +16,7 @@ It covers why to move, setting up an R2 bucket behind your own subdomain, the ke
 
 ## ⚠️ Important Notes
 * **Never paste a key into a chat, email, or screenshot.** Type keys straight into your own terminal.
-* **Always keep two copies of the update-signing key,** on two different devices. If it's lost, installs can't accept another update; they need a fresh installer. This happened: the only copy was on one flash drive, and the drive failed (**Section 13**).
+* **Always keep three copies of the update-signing key,** made the same day, on three different devices (**Section 6**). If it's lost, installs can't accept another update; they need a fresh installer. This happened: the only known copy was on one flash drive, and the drive failed (**Sections 6.1 and 13**).
 * **Once the repository goes private, installs that read GitHub Releases stop getting updates.** Ship the new update source in a release *before* you make the repository private (**Section 14**).
 * **Items marked (unsure)** haven't been confirmed yet.
 
@@ -124,7 +124,7 @@ A third token, on the app's own repository, would let the script also make one l
 ## 5. Keep the Keys Off Your Disk
 Keys are never written anywhere in plain text. On Windows, PowerShell's `Export-Clixml` encrypts each secure string with Windows DPAPI, so the file only decrypts for the same Windows account on the same PC.
 
-**Keep that file on a removable drive,** beside the update-signing key. Without the drive plugged in, nothing can be published. If the drive is lost, this file is easy to replace: make new tokens, delete the old ones, and save them again. The signing key is the one that can't be replaced without cost.
+**Keep that file on a removable drive,** beside the update-signing key. Without the drive plugged in, nothing can be published. If the drive is lost, this file is easy to replace: make new tokens and save them, and only then delete the old ones, so you always have one that works. The signing key is the one that can't be replaced without cost.
 
 This script saves the keys, and refuses a key of the wrong length. In this setup the first key test failed with **401** because the secret had been pasted half-length, 32 of its 64 characters. `Read-Host -AsSecureString` shows one star per character, which is how the short paste was spotted.
 
@@ -176,7 +176,13 @@ Installs only accept an update signed by the private half of this key. Their cop
 
 1. Run this once, with a path outside your repository, such as the same removable drive.
 2. Put the public key it prints into the app, where its updater checks signatures.
-3. **Keep two copies of the private key,** on two different devices, such as the removable drive and a second drive or card kept somewhere else. Check both copies open. If the key is lost, installs can't accept another update; they need a fresh installer.
+3. **Make three copies of the private key the same day,** on three different devices:
+   - one on the build PC, outside any repository or synced folder;
+   - one on a removable drive or card;
+   - one kept offline somewhere else.
+
+   If the key is lost, installs can't accept another update; they need a fresh installer.
+4. **Check each copy** with the check below.
 
 ```javascript
 // Makes the update-signing key pair once. Run it with the private key's path,
@@ -200,7 +206,7 @@ const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const privatePem = privateKey.export({ type: "pkcs8", format: "pem" });
 // "wx" never overwrites an existing file.
 writeFileSync(privateKeyPath, privatePem, { mode: 0o600, flag: "wx" });
-console.log("Private key written. Back it up; never commit it.");
+console.log("Private key written. Make your three copies today; never commit it.");
 console.log("Put this public key in the app, where its updater checks signatures:\n");
 console.log(publicKey.export({ type: "spki", format: "pem" }));
 ```
@@ -209,7 +215,75 @@ console.log(publicKey.export({ type: "spki", format: "pem" }));
 node make-signing-key.mjs "E:\my-app-update-key.pem"
 ```
 
+**Check each copy.** Save the public key the first script printed in a file, such as `app-public-key.pem`, and run this once for each copy. It says whether the copy opens and whether it's the key the app trusts.
+
+```javascript
+// Checks that one copy of the update-signing key opens, and that it matches
+// the public key the app carries. Run it once for each copy:
+//   node check-signing-key.mjs "E:\my-app-update-key.pem" app-public-key.pem
+import { createPrivateKey, createPublicKey } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const [copyPath, appPublicKeyPath] = process.argv.slice(2);
+if (!copyPath || !appPublicKeyPath) {
+  console.error("Give the key copy's path, then the app's public key file.");
+  process.exit(1);
+}
+
+let privateKey;
+try {
+  privateKey = createPrivateKey(readFileSync(copyPath));
+} catch (error) {
+  console.error(`${copyPath} doesn't open as a private key: ${error.message}`);
+  process.exit(1);
+}
+
+const pem = (key) => key.export({ type: "spki", format: "pem" });
+const appPublicKey = createPublicKey(readFileSync(appPublicKeyPath));
+if (pem(createPublicKey(privateKey)) !== pem(appPublicKey)) {
+  console.error(`${copyPath} opens, but it isn't the key the app trusts.`);
+  process.exit(1);
+}
+console.log(`${copyPath} opens and matches the app's public key.`);
+```
+
+```powershell
+node check-signing-key.mjs "E:\my-app-update-key.pem" app-public-key.pem
+```
+
+- **Went well:** `... opens and matches the app's public key.` Check the next copy.
+- **`doesn't open as a private key`:** that copy is damaged, or the path is wrong (`ENOENT` means no file there). Copy it again from one that works, and check again.
+- **`opens, but it isn't the key the app trusts`:** that file is some other key. Don't keep it as a copy.
+- **The window** can be closed once every copy has been checked.
+
 **This isn't Windows code signing.** Code signing, with a certificate from a certificate authority, stops Windows warning about an unknown publisher. The update signature is your app's own check. In this setup the installer shipped without code signing, so Windows showed an unknown publisher, while the update signature was always checked.
+
+### 6.1 If the key is lost
+**Look for a copy first, by its name with any extension.** A backup can sit inside an archive, such as a `.zip` or `.rar`, where a search for `*.pem` won't find it. Search each drive in PowerShell, changing the path and the name to yours:
+
+```powershell
+$search = @{ Path = "D:\"; Filter = "*my-app-update-key*"; Recurse = $true; File = $true
+    Force = $true; ErrorAction = "SilentlyContinue" }
+(Get-ChildItem @search).FullName
+```
+
+- **Went well:** one full path per line. An archive shows as the archive itself; open it to check the key is inside, then check it (**Section 6**).
+- **Nothing printed:** no file with that name on that drive. Search the other drives, and any other name you may have saved it under. Folders you can't read are skipped without a message.
+- **The window** can be closed afterwards.
+
+**If there's no copy, replace the key:**
+1. **Record the old public key as retired.** Even with the private key gone, its public half is still in the app's code. Copy it into `tools/retired-update-keys.json`, a JSON list of PEM strings. Public halves aren't secret, so this file can be committed:
+   ```json
+   ["-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n"]
+   ```
+   The release script trusts these keys only to replace the bucket's `latest.json` (**Section 7.4**); installs never trust them. Without this, publishing stops: the bucket's `latest.json` was signed by the old key, and the release script won't replace a list it can't check.
+2. **Make a new key pair** at a new path (the first script won't overwrite a key), and put the new public key in the app.
+3. **Make the three copies the same day,** and check each one.
+4. **Release a version carrying the new public key.** Installs of older versions can't accept an update signed by the new key, so their users download this version's installer once. Later updates work as before. Say so in the release notes and on the download page.
+5. **If the release keys file was on the same drive,** make new tokens first, save them, and only then delete the old ones (**Section 5**).
+6. **After any drive change, check the paths** the release script reads, such as `SIGNING_KEY_PATH` and the keys file. A new drive can get a different letter.
+
+Replacing a key that wasn't lost works the same way, from step 1.
 
 ---
 
@@ -305,6 +379,22 @@ export function readEnvelope(envelopeText, publicKey) {
     throw new Error("The update list's signature doesn't match the app's key.");
   }
   return JSON.parse(manifest);
+}
+
+// Reads a list signed by any of these keys: the current key first, then
+// retired ones. Only the publish step uses this; installs trust one key.
+export function readEnvelopeSignedByAny(envelopeText, publicKeys) {
+  for (const publicKey of publicKeys) {
+    try {
+      return readEnvelope(envelopeText, publicKey);
+    } catch (error) {
+      if (!/signature doesn't match/.test(error.message)) throw error;
+    }
+  }
+  throw new Error(
+    "The update list isn't signed by this key or a retired one. " +
+      "If the key was replaced, list the old public key as retired.",
+  );
 }
 
 // Versions are plain numbers joined by dots: "1.10.0" is newer than "1.9.2".
@@ -433,7 +523,7 @@ export async function bucketRequest(bucket, method, key, options = {}) {
 This is the part that took the most fixing (**Section 13**). In order:
 
 1. **Look before writing.** Every key of the version is read first. One that's already there must be this very file, or the whole upload stops.
-2. **`latest.json` only moves forward,** and only from a list your key signs.
+2. **`latest.json` only moves forward,** and only from a list your key, or a key you retired, signs (**Section 6.1**).
 3. **The files, then the version's list.** Each upload says `If-None-Match: *`, so the bucket itself refuses a second writer. R2 checks these conditions atomically.
 4. **`latest.json` last,** and only if it's still what step 2 read (`If-Match` its ETag), so two runs can't put an older release back over a newer one.
 
@@ -469,7 +559,8 @@ async function putKey(bucket, key, bytes, headers) {
 
 // release: { appFolder, version, files: [{ name, bytes, contentType }], envelopeText }
 // Safe to run again after any failure: it puts only what's missing.
-export async function publishRelease(bucket, release, publicKey, log = console.log) {
+// trustedKeys: the current public key first, then any retired ones.
+export async function publishRelease(bucket, release, trustedKeys, log = console.log) {
   const { appFolder, version, envelopeText } = release;
   const envelopeBytes = Buffer.from(envelopeText, "utf8");
   const uploads = [
@@ -490,12 +581,13 @@ export async function publishRelease(bucket, release, publicKey, log = console.l
     }
   }
 
-  // 2. latest.json only moves forward, and only from a list the app's key signs.
+  // 2. latest.json only moves forward, and only from a list your key, or a
+  //    key you retired, signs.
   const latestKey = `${appFolder}/latest.json`;
   const latest = await readKey(bucket, latestKey);
   let latestCondition = { "if-none-match": "*" }; // no latest.json yet
   if (latest) {
-    const current = readEnvelope(latest.body.toString("utf8"), publicKey);
+    const current = readEnvelopeSignedByAny(latest.body.toString("utf8"), trustedKeys);
     if (compareVersions(current.version, version) > 0) {
       throw new Error(
         `latest.json already names ${current.version}, newer than ${version}.`,
@@ -600,6 +692,7 @@ const DOWNLOAD_BASE = `https://downloads.example.com/${APP_FOLDER}`;
 const NOTES_PAGE = "https://example.com/whats-new";
 const WEBSITE_REPOSITORY = "your-name/your-website";
 const MIN_SHELL_VERSION = "1.0.0"; // oldest installed core that can take this update
+const RETIRED_KEYS_FILE = "tools/retired-update-keys.json"; // public halves only
 const NEEDED_TO_PUBLISH = [
   "R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY",
   "DISPATCH_TOKEN",
@@ -632,6 +725,15 @@ function buildFiles(version) {
     { name: "My App Setup.exe", contentType: "application/octet-stream" },
     { name: `my-app-${version}.zip`, contentType: "application/zip" },
   ].map((f) => ({ ...f, bytes: readFileSync(`dist/${version}/${f.name}`) }));
+}
+
+// Public halves of keys this app signed with before, as a JSON list of PEM
+// strings. Only the publish step trusts them, so it can replace a list the
+// old key signed. Installs never do.
+function retiredKeys() {
+  if (!existsSync(RETIRED_KEYS_FILE)) return [];
+  const pems = JSON.parse(readFileSync(RETIRED_KEYS_FILE, "utf8"));
+  return pems.map((pem) => createPublicKey(pem));
 }
 
 // Has an earlier run already put any of this version in the bucket?
@@ -694,7 +796,7 @@ async function main() {
   if (!publish) return;
 
   await publishRelease(bucket, { appFolder: APP_FOLDER, version, files, envelopeText },
-    publicKey);
+    [publicKey, ...retiredKeys()]);
   await wakeWebsite(process.env.DISPATCH_TOKEN, WEBSITE_REPOSITORY);
   console.log("The website was told; it checks the release before offering it.");
 }
@@ -903,11 +1005,13 @@ curl.exe -sI "https://downloads.example.com/my-app/1.2.0/my-app-1.2.0.zip"
     Get-ChildItem -LiteralPath '<old version folder>' -Recurse -File -Force |
         ForEach-Object { $_.IsReadOnly = $false }
     ```
-- **A failed flash drive lost the only copy of the signing key.** The release keys file was on it too. Recovery took:
+- **A failed flash drive lost the only known copy of the signing key.** A second backup had been planned but never made. The release keys file was on the same drive. Recovery took:
   - **a new key pair,** made with the key tool's replace option (the guide's `make-signing-key.mjs` refuses to overwrite a key, on purpose);
   - **a release carrying the new public key.** Installs of the older versions couldn't accept an update signed with the new key, so they had to download that release's installer once;
   - **new tokens** for the bucket and for waking the website, with the old ones deleted, saved into a new keys file;
-  - **two copies** of the new signing key from then on, on two different devices.
+  - **three copies** of the new signing key from then on, made the same day, each one checked.
+
+  Then publishing stopped, safely: the bucket's `latest.json` was still signed by the old key, and the release script refused to replace a list it couldn't check. **Fix:** a list of retired public keys that only the publish step trusts (**Section 6.1**). A copy of the old key did turn up later, inside a password-protected archive that a search for `*.pem` had missed. **Search by name, with any extension.**
 - **Small ones:**
   - Keep the notes the app shows and the notes the site shows in one file, copied byte for byte, and refuse to build when they differ.
   - Give every refusal one plain line, before anything is written.
@@ -943,6 +1047,7 @@ One release here was about 280 MB: a Windows installer of about 126 MB, a Linux 
 | A second `--publish` says the version is already there | The first run finished | Nothing to fix; Block 4 says "Done already" |
 | "already in the bucket with different bytes" | A rebuild after part of the version was uploaded | Keep `dist/[version]/` from the first run, or release a new version number |
 | "changed while this ran" | Another run moved `latest.json` meanwhile | Check what `latest.json` names, then run again |
+| "isn't signed by this key or a retired one" | The signing key was replaced | List the old public key in `tools/retired-update-keys.json` (**Section 6.1**) |
 | The website doesn't pick up a release | The dispatch failed, or the workflow isn't on the default branch | Wait for the scheduled check, or run the workflow by hand |
 | Windows warns about an unknown publisher | The installer isn't code-signed | Expected until you have a code-signing certificate (**Section 6**) |
 | Old installs aren't offered the update | They still read GitHub Releases | Point them at the new installer (**Section 14**) |
