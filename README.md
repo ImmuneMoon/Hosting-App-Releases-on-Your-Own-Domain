@@ -16,7 +16,7 @@ It covers why to move, setting up an R2 bucket behind your own subdomain, the ke
 
 ## ⚠️ Important Notes
 * **Never paste a key into a chat, email, or screenshot.** Type keys straight into your own terminal.
-* **Back up the update-signing key.** If it's lost, installs can't accept another update. They need a fresh installer.
+* **Always keep two copies of the update-signing key,** on two different devices. If it's lost, installs can't accept another update; they need a fresh installer. This happened: the only copy was on one flash drive, and the drive failed (**Section 13**).
 * **Once the repository goes private, installs that read GitHub Releases stop getting updates.** Ship the new update source in a release *before* you make the repository private (**Section 14**).
 * **Items marked (unsure)** haven't been confirmed yet.
 
@@ -124,7 +124,7 @@ A third token, on the app's own repository, would let the script also make one l
 ## 5. Keep the Keys Off Your Disk
 Keys are never written anywhere in plain text. On Windows, PowerShell's `Export-Clixml` encrypts each secure string with Windows DPAPI, so the file only decrypts for the same Windows account on the same PC.
 
-**Keep that file on a removable drive,** beside the update-signing key. Without the drive plugged in, nothing can be published.
+**Keep that file on a removable drive,** beside the update-signing key. Without the drive plugged in, nothing can be published. If the drive is lost, this file is easy to replace: make new tokens, delete the old ones, and save them again. The signing key is the one that can't be replaced without cost.
 
 This script saves the keys, and refuses a key of the wrong length. In this setup the first key test failed with **401** because the secret had been pasted half-length, 32 of its 64 characters. `Read-Host -AsSecureString` shows one star per character, which is how the short paste was spotted.
 
@@ -176,7 +176,7 @@ Installs only accept an update signed by the private half of this key. Their cop
 
 1. Run this once, with a path outside your repository, such as the same removable drive.
 2. Put the public key it prints into the app, where its updater checks signatures.
-3. **Back up the private key.** If it's lost, installs can't accept another update. They need a fresh installer.
+3. **Keep two copies of the private key,** on two different devices, such as the removable drive and a second drive or card kept somewhere else. Check both copies open. If the key is lost, installs can't accept another update; they need a fresh installer.
 
 ```javascript
 // Makes the update-signing key pair once. Run it with the private key's path,
@@ -903,6 +903,11 @@ curl.exe -sI "https://downloads.example.com/my-app/1.2.0/my-app-1.2.0.zip"
     Get-ChildItem -LiteralPath '<old version folder>' -Recurse -File -Force |
         ForEach-Object { $_.IsReadOnly = $false }
     ```
+- **A failed flash drive lost the only copy of the signing key.** The release keys file was on it too. Recovery took:
+  - **a new key pair,** made with the key tool's replace option (the guide's `make-signing-key.mjs` refuses to overwrite a key, on purpose);
+  - **a release carrying the new public key.** Installs of the older versions couldn't accept an update signed with the new key, so they had to download that release's installer once;
+  - **new tokens** for the bucket and for waking the website, with the old ones deleted, saved into a new keys file;
+  - **two copies** of the new signing key from then on, on two different devices.
 - **Small ones:**
   - Keep the notes the app shows and the notes the site shows in one file, copied byte for byte, and refuse to build when they differ.
   - Give every refusal one plain line, before anything is written.
